@@ -2,11 +2,17 @@
 
 Material tracking and invoice generation system for Tabib Al Arabia / MCTI branches. Built with Next.js 14, React, Tailwind CSS, and Google Sheets as the storage backend.
 
+## Testing
+
+Dates default to Riyadh time. Amounts round per line before summation.
+
+Run `node --test tests/*.mjs` with Node 22.13+ for calculation, local storage and mocked route tests. Real Sheets calls are outside this test suite. Avoid simultaneous writes to the same spreadsheet. Google Sheets lookups and writes are separate requests.
+
 ## Features
 
 - Branch selection (Head Office is password-protected, verified server-side)
 - Fast material entry with autocomplete, Excel-style keyboard navigation, and inline row editing
-- Reports saved to Google Sheets with auto-incrementing report numbers (duplicate-safe)
+- Reports saved to Google Sheets with auto-incrementing report numbers
 - Load, update, and delete previously saved invoices
 - Export to PDF (delivery note and stock report), Excel, and print views
 - Editable summary table for bulk unit-price updates per material
@@ -17,16 +23,16 @@ Material tracking and invoice generation system for Tabib Al Arabia / MCTI branc
 1. Install dependencies:
 
    ```bash
-   npm install
+   npm ci --legacy-peer-deps
    ```
 
 2. Configure environment variables:
 
    ```bash
-   cp .env.example .env.local
+   cp -n .env.example .env.local
    ```
 
-   Then fill in the values (see below).
+   Fill in the values below. Use a separate test spreadsheet for local testing. With only APP_SECRET configured, Tasliya can open the editor and preview exports, but Sheets operations require credentials.
 
 3. Run the dev server:
 

@@ -9,7 +9,7 @@ export function cn(...inputs: ClassValue[]) {
 export function formatDate(dateString: string): string {
   if (!dateString) return ""
 
-  const date = new Date(dateString)
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateString) ? dateString + "T12:00:00" : dateString)
 
   // Check if date is valid
   if (isNaN(date.getTime())) return dateString

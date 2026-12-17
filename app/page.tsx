@@ -1,5 +1,6 @@
 "use client"
 
+import { summarizeMaterials, decimalInput, filterReports, computeTotals, lineAmount, validNumber, today as riyadhDate } from "@/lib/invoice.mjs"
 import React, { useState, useRef, useEffect } from "react"
 import { toast } from "sonner"
 import { PlusCircle, FileDown, Printer, X, FileSpreadsheet, Package, Pencil, Check, Trash2, FileText, RefreshCw, Calendar, User, Hash, Table2 } from "lucide-react"
@@ -43,7 +44,7 @@ interface Material {
 interface StockItem {
   name: string
   totalQuantity: number
-  averagePrice: number
+  unitPrice: number
   totalAmount: number
 }
 
@@ -53,13 +54,14 @@ interface MaterialGroup {
   items: Material[]
   totalQuantity: number
   totalAmount: number
-  averagePrice: number
+  unitPrice: number
 }
 
 // Define the SavedData type for localStorage
 interface SavedData {
   customerName: string
   materials: Material[]
+  savedRow?: number
   lastUpdated: string
   selectedBranch?: string
   reportNumber?: string
@@ -74,6 +76,11 @@ const BRANCH_OPTIONS = {
 type BranchType = keyof typeof BRANCH_OPTIONS
 
 // LocalStorage key
+function acceptDecimal(value: string, setValue: (value: string) => void) {
+  if (decimalInput(value)) setValue(value)
+  else toast.error("Use at most two decimal places.", { id: "decimal-limit" })
+}
+
 const STORAGE_KEY = "material_tracker_data"
 
 export default function Home() {
@@ -136,9 +143,13 @@ export default function Home() {
     branch: string
   }
   const [showSavedReports, setShowSavedReports] = useState(false)
+  const [reportQuery, setReportQuery] = useState("")
+  const [readOnly, setReadOnly] = useState(false)
+  const [reportsError, setReportsError] = useState("")
+  const reportRequest = useRef(0)
   const [savedReports, setSavedReports] = useState<SavedReport[]>([])
   const [isLoadingReports, setIsLoadingReports] = useState(false)
-  const [selectedReport, setSelectedReport] = useState<SavedReport | null>(null)
+  const [selectedReport, setSelectedReport] = useState<Pick<SavedReport, "reportNumber" | "rowIndex"> | null>(null)
   
   // New state for showing saved reports before customer entry
   const [hasViewedReports, setHasViewedReports] = useState(false)
@@ -158,70 +169,67 @@ export default function Home() {
   // Reference for the content to be exported
   const contentRef = useRef<HTMLDivElement>(null)
 
+  const pendingDraft = useRef<{branch:string, restore:()=>void} | null>(null)
   // Load saved data from localStorage on initial load
   useEffect(() => {
-    const savedDataString = localStorage.getItem(STORAGE_KEY)
+    let savedDataString
+    try { savedDataString = localStorage.getItem(STORAGE_KEY) } catch { toast.error("Cannot read local draft") }
     if (savedDataString) {
       try {
         const savedData: SavedData = JSON.parse(savedDataString)
-        setCustomerName(savedData.customerName)
-        setMaterials(savedData.materials)
-        if (savedData.selectedBranch) {
-          const savedBranch = savedData.selectedBranch as BranchType
-          setSelectedBranch(savedBranch)
+        if (!Array.isArray(savedData.materials) || !savedData.selectedBranch) throw Error("Invalid draft")
+        if (!savedData.customerName.trim() && !savedData.materials.length) {
+          setCurrentDate(riyadhDate())
+          return
+        }
+        const restore = () => {
+          if (savedData.savedRow && savedData.reportNumber) setSelectedReport({ rowIndex: savedData.savedRow, reportNumber: savedData.reportNumber })
+          setCustomerName(savedData.customerName)
+          setMaterials(savedData.materials)
+          setSelectedBranch(savedData.selectedBranch as BranchType)
           setIsBranchSet(true)
-          // Re-establish the API session for the saved branch: keep an existing
-          // valid cookie, otherwise try a silent (passwordless) login. If that
-          // fails too, send the user back to branch selection.
-          ;(async () => {
-            try {
-              const check = await fetch("/api/auth").then((r) => r.json())
-              if (check.authenticated && check.branch === savedBranch) return
-              const silent = await fetch("/api/auth", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ branch: savedBranch }),
-              })
-              if (!silent.ok) {
-                setIsBranchSet(false)
-                setSelectedBranch(null)
-              }
-            } catch {
-              // Network error - leave state as is so the app still works offline
-            }
-          })()
+          if (savedData.customerName) {
+            setIsCustomerSet(true)
+            setHasViewedReports(true)
+          }
+          if (savedData.reportNumber) {
+            setReportNumber(savedData.reportNumber)
+          }
         }
-        if (savedData.customerName) {
-          setIsCustomerSet(true)
-          setHasViewedReports(true)
-        }
-        if (savedData.reportNumber) {
-          setReportNumber(savedData.reportNumber)
-        }
-        console.log(`Loaded saved data from ${savedData.lastUpdated}`)
+        pendingDraft.current = {branch:savedData.selectedBranch, restore}
+        fetch("/api/auth", {cache: "no-store"}).then(r => r.json()).then(check => {
+          if (!pendingDraft.current) return
+          if (check.authenticated && check.branch === savedData.selectedBranch) {
+            setReadOnly(Boolean(check.readOnly))
+            restore()
+            pendingDraft.current = null
+          }
+          else toast.info("Sign in to the same branch to resume your draft")
+        }).catch(() => toast.error("Could not verify your session. Your draft is still on this device."))
       } catch (error) {
         console.error("Error loading saved data:", error)
       }
     }
 
     // Set today's date as default
-    const today = new Date().toISOString().split("T")[0]
+    const today = riyadhDate()
     setCurrentDate(today)
   }, [])
 
   // Save data to localStorage whenever materials, customer name, branch, or report number changes
   useEffect(() => {
-    if (materials.length > 0 || customerName || selectedBranch || reportNumber) {
+    if (selectedBranch && isBranchSet) {
       const dataToSave: SavedData = {
         customerName,
-        materials,
+        materials: materials.filter(row => row.name.trim()),
+        savedRow: selectedReport?.rowIndex,
         lastUpdated: new Date().toISOString(),
         selectedBranch: selectedBranch || undefined,
         reportNumber: reportNumber || undefined,
       }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave))
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave)) } catch { toast.error("Draft storage unavailable") }
     }
-  }, [materials, customerName, selectedBranch, reportNumber])
+  }, [materials, customerName, selectedBranch, reportNumber, selectedReport, isBranchSet])
 
   // Fetch report number from Google Sheets API
   const fetchReportNumber = async () => {
@@ -234,6 +242,7 @@ export default function Home() {
       }
       const data = await response.json()
       if (data.success && data.reportNumber) {
+        setReadOnly(Boolean(data.readOnly))
         setReportNumber(data.reportNumber)
       }
     } catch (error) {
@@ -244,7 +253,7 @@ export default function Home() {
 
   // Save data to Google Sheets
   const saveToGoogleSheets = async () => {
-    if (!selectedBranch || !customerName || materials.length === 0) {
+    if (editingId || !selectedBranch || !customerName.trim() || materials.length === 0) {
       toast.error("Please ensure all data is filled before saving")
       return
     }
@@ -288,6 +297,8 @@ export default function Home() {
         if (data.reportNumber && data.reportNumber !== reportNumber) {
           setReportNumber(data.reportNumber)
         }
+        setSelectedReport({reportNumber:data.reportNumber, rowIndex:data.rowIndex})
+        if (showSavedReports) void fetchSavedReports()
         toast.success(`Saved ${data.rowsAdded} items to Google Sheets (Report #${data.reportNumber || reportNumber})`)
       } else {
         toast.error(data.error || "Failed to save to Google Sheets")
@@ -301,30 +312,18 @@ export default function Home() {
   }
 
   const fetchSavedReports = async () => {
-    if (!selectedBranch) return
-    setIsLoadingReports(true)
-    try {
-      const response = await fetch(`/api/sheets?branch=${selectedBranch}&action=getReports`)
-      if (response.status === 401) {
-        handleSessionExpired()
-        return
-      }
-      const data = await response.json()
-      if (data.success) {
-        setSavedReports(data.reports)
-      } else {
-        toast.error(data.error || "Failed to fetch saved reports")
-      }
-    } catch (error) {
-      console.error("Error fetching saved reports:", error)
-      toast.error("Failed to fetch saved reports")
-    } finally {
-      setIsLoadingReports(false)
-    }
+    if (selectedBranch) await fetchSavedReportsForBranch(selectedBranch)
   }
 
   const loadReport = (report: SavedReport) => {
+    if ((editingId || materials.length || name || quantity || unitPrice) && !confirm("Replace the current draft with this saved invoice? Unsaved edits will be lost.")) return false
+    if (!report.materials.length) { toast.error("Invalid or empty invoice. Check the source sheet."); return false }
+    setEditingId(null)
     setCustomerName(report.customerName)
+    setName("")
+    setQuantity("")
+    setUnitPrice("")
+    setShowSuggestions(false)
     setMaterials(report.materials)
     setReportNumber(report.reportNumber)
     setSelectedReport(report)
@@ -332,10 +331,12 @@ export default function Home() {
     setHasViewedReports(true)
     setIsCustomerSet(true)
     toast.success(`Loaded Report #${report.reportNumber}`)
+    return true
   }
 
   const updateReport = async () => {
-    if (!selectedBranch || !selectedReport) return
+    if (!selectedBranch || !selectedReport || !customerName.trim()) return
+    if (editingId) return void toast.error("Finish editing the row before saving")
     setIsSavingToSheets(true)
     try {
       const response = await fetch("/api/sheets", {
@@ -386,7 +387,8 @@ export default function Home() {
       if (data.success) {
         toast.success("Report deleted successfully")
         fetchSavedReports()
-        if (selectedReport?.rowIndex === rowIndex) {
+        if (selectedReport && selectedReport.reportNumber === reportNum) {
+          setReportNumber(null)
           setSelectedReport(null)
         }
       } else {
@@ -423,9 +425,7 @@ export default function Home() {
   // Called when the session cookie is missing/expired and the API returns 401
   const handleSessionExpired = () => {
     toast.error("Session expired - please select your branch again")
-    setIsBranchSet(false)
-    setSelectedBranch(null)
-    setSavedReports([])
+    window.location.reload()
   }
 
   const verifyPassword = async () => {
@@ -436,6 +436,8 @@ export default function Home() {
       if (result.ok) {
         setShowPasswordPrompt(false)
         setPasswordInput("")
+        if (pendingDraft.current?.branch === pendingBranch) pendingDraft.current.restore()
+        pendingDraft.current = null
         setSelectedBranch(pendingBranch)
         setIsBranchSet(true)
         toast.success(`Access granted to ${BRANCH_OPTIONS[pendingBranch]}`)
@@ -459,15 +461,21 @@ export default function Home() {
 
   // Clear saved data
   const clearSavedData = () => {
-    if (confirm("Are you sure you want to clear all saved data? This cannot be undone.")) {
-      localStorage.removeItem(STORAGE_KEY)
+    if (confirm("Clear this draft and return to branch selection? Saved Google Sheets invoices will stay intact.")) {
+      try { localStorage.removeItem(STORAGE_KEY) } catch {
+        toast.error("Could not clear the draft from browser storage")
+        return
+      }
+      reportRequest.current++
+      setReportQuery("")
+      setShowSavedReports(false)
       setSelectedBranch(null)
       setIsBranchSet(false)
       setCustomerName("")
       setIsCustomerSet(false)
       setHasViewedReports(false)
       setMaterials([])
-      setCurrentDate(new Date().toISOString().split("T")[0])
+      setCurrentDate(riyadhDate())
       setName("")
       setQuantity("")
       setUnitPrice("")
@@ -476,6 +484,7 @@ export default function Home() {
       setReportNumber(null)
       setSelectedReport(null)
       setSavedReports([])
+      setEditingId(null)
     }
   }
 
@@ -483,6 +492,8 @@ export default function Home() {
   const handleBranchSelect = async (branch: BranchType) => {
     const result = await requestSession(branch)
     if (result.ok) {
+      if (pendingDraft.current?.branch === branch) pendingDraft.current.restore()
+      pendingDraft.current = null
       setSelectedBranch(branch)
       setIsBranchSet(true)
       fetchSavedReportsForBranch(branch)
@@ -497,22 +508,29 @@ export default function Home() {
   
   // Fetch saved reports for a specific branch (used after branch selection)
   const fetchSavedReportsForBranch = async (branch: BranchType) => {
+    const requestId = ++reportRequest.current
     setIsLoadingReports(true)
+    setReportsError("")
     try {
-      const response = await fetch(`/api/sheets?branch=${branch}&action=getReports`)
+      const response = await fetch(`/api/sheets?branch=${branch}&action=getReports`, { cache: "no-store" })
       const data = await response.json()
-      if (data.success) {
-        setSavedReports(data.reports)
+      if (requestId !== reportRequest.current) return
+      if (response.status === 401) return handleSessionExpired()
+      if (!response.ok || !data.success || !Array.isArray(data.reports)) throw Error()
+      setReadOnly(Boolean(data.readOnly))
+      setSavedReports(data.reports)
+    } catch {
+      if (requestId === reportRequest.current) {
+        setReportsError("Could not load invoices from Google Sheets. Check the connection and refresh.")
       }
-    } catch (error) {
-      console.error("Error fetching saved reports:", error)
     } finally {
-      setIsLoadingReports(false)
+      if (requestId === reportRequest.current) setIsLoadingReports(false)
     }
   }
-  
+
   // Handle creating a new report (skip to customer name entry)
   const handleCreateNewReport = async () => {
+    setReportQuery("")
     setHasViewedReports(true)
     // Fetch report number for new report
     if (!reportNumber) {
@@ -527,6 +545,7 @@ export default function Home() {
       toast.error("Please enter a customer name")
       return
     }
+    setCustomerName(customerName.trim())
     setIsCustomerSet(true)
 
     // Fetch report number if not already set
@@ -546,25 +565,26 @@ export default function Home() {
       e.preventDefault()
     }
 
-    if (!name || !quantity || !unitPrice) {
+    if (editingId) return void toast.error("Finish the current edit first")
+    if (!name.trim() || !quantity || !unitPrice) {
       toast.error("Please fill in all material fields")
       return
     }
 
     const parsedQuantity = Number.parseFloat(quantity)
     const parsedUnitPrice = Number.parseFloat(unitPrice)
-    if (Number.isNaN(parsedQuantity) || parsedQuantity <= 0 || Number.isNaN(parsedUnitPrice) || parsedUnitPrice < 0) {
-      toast.error("Please enter a valid quantity and unit price")
+    if (!validNumber(parsedQuantity) || !validNumber(parsedUnitPrice, true)) {
+      toast.error("Use up to two decimals. Quantity must be positive and rate cannot be negative.")
       return
     }
 
     // Use the provided date or the most recent date
-    const dateToUse = currentDate || getMostRecentDate() || new Date().toISOString().split("T")[0]
+    const dateToUse = currentDate || getMostRecentDate() || riyadhDate()
 
     const newMaterial: Material = {
       id: newId(),
       date: dateToUse,
-      name,
+      name: name.trim(),
       quantity: parsedQuantity,
       unitPrice: parsedUnitPrice,
     }
@@ -586,6 +606,7 @@ export default function Home() {
 
   // Start editing a material
   const startEditing = (material: Material) => {
+    if (editingId) return void toast.error("Finish the current edit first")
     setEditingId(material.id)
     setEditName(material.name)
     setEditQuantity(material.quantity.toString())
@@ -602,15 +623,15 @@ export default function Home() {
 
   // Save edited material
   const saveEdit = () => {
-    if (!editName || !editQuantity || !editUnitPrice) {
+    if (!editName.trim() || !editDate || !editQuantity || !editUnitPrice) {
       toast.error("Please fill in all fields")
       return
     }
 
     const parsedQuantity = Number.parseFloat(editQuantity)
     const parsedUnitPrice = Number.parseFloat(editUnitPrice)
-    if (Number.isNaN(parsedQuantity) || parsedQuantity <= 0 || Number.isNaN(parsedUnitPrice) || parsedUnitPrice < 0) {
-      toast.error("Please enter a valid quantity and unit price")
+    if (!validNumber(parsedQuantity) || !validNumber(parsedUnitPrice, true)) {
+      toast.error("Use up to two decimals. Quantity must be positive and rate cannot be negative.")
       return
     }
 
@@ -619,7 +640,7 @@ export default function Home() {
         return {
           ...material,
           date: editDate,
-          name: editName,
+          name: editName.trim(),
           quantity: parsedQuantity,
           unitPrice: parsedUnitPrice,
         }
@@ -644,7 +665,7 @@ export default function Home() {
   // Insert a new item after a specific material
   const insertAfter = (materialId: string) => {
     const index = materials.findIndex(m => m.id === materialId)
-    if (index === -1) return
+    if (index === -1 || editingId) return
     
     const materialToCopy = materials[index]
     const newMaterial: Material = {
@@ -659,10 +680,7 @@ export default function Home() {
     newMaterials.splice(index + 1, 0, newMaterial)
     setMaterials(newMaterials)
     
-    // Start editing the new material immediately
-    setTimeout(() => {
-      startEditing(newMaterial)
-    }, 100)
+    startEditing(newMaterial)
     
     toast.success("New row inserted - please fill in the details")
   }
@@ -830,7 +848,7 @@ export default function Home() {
     }
 
     // Excel-like behavior: Tab in the last field submits the form
-    if (e.key === "Tab" && field === "unitPrice") {
+    if (e.key === "Tab" && !e.shiftKey && field === "unitPrice") {
       if (name && quantity && unitPrice) {
         e.preventDefault()
         handleMaterialSubmit()
@@ -857,7 +875,7 @@ export default function Home() {
     }
 
     // Excel-like behavior: Tab in the last field saves the edit
-    if (e.key === "Tab" && field === "unitPrice") {
+    if (e.key === "Tab" && !e.shiftKey && field === "unitPrice") {
       if (editName && editQuantity && editUnitPrice) {
         e.preventDefault()
         saveEdit()
@@ -891,48 +909,12 @@ export default function Home() {
   // Sort dates for display
   const sortedDates = Object.keys(groupedMaterials).sort((a, b) => new Date(a).getTime() - new Date(b).getTime())
 
-  // Calculate subtotals by date
-  const subtotalsByDate = sortedDates.map((date) => {
-    const subtotal = groupedMaterials[date].reduce(
-      (total, material) => total + material.quantity * material.unitPrice,
-      0,
-    )
-    return { date, subtotal }
-  })
+  const subtotalsByDate = sortedDates.map(date => ({
+    date, subtotal: computeTotals(groupedMaterials[date]).totalAmount,
+  }))
+  const {totalAmount: grandTotal, totalQuantity: grandTotalQuantity} = computeTotals(materials)
 
-  // Calculate grand total
-  const grandTotal = materials.reduce((total, material) => total + material.quantity * material.unitPrice, 0)
-
-  // Calculate grand total quantity
-  const grandTotalQuantity = materials.reduce((total, material) => total + material.quantity, 0)
-
-  // Group materials by name for stock management
-  const getMaterialGroups = (): MaterialGroup[] => {
-    const groupMap = new Map<string, MaterialGroup>()
-
-    materials.forEach((material) => {
-      const itemTotal = material.quantity * material.unitPrice
-
-      if (groupMap.has(material.name)) {
-        const existingGroup = groupMap.get(material.name)!
-        existingGroup.items.push(material)
-        existingGroup.totalQuantity += material.quantity
-        existingGroup.totalAmount += itemTotal
-        // Recalculate average price
-        existingGroup.averagePrice = existingGroup.totalAmount / existingGroup.totalQuantity
-      } else {
-        groupMap.set(material.name, {
-          name: material.name,
-          items: [material],
-          totalQuantity: material.quantity,
-          totalAmount: itemTotal,
-          averagePrice: material.unitPrice,
-        })
-      }
-    })
-
-    return Array.from(groupMap.values()) /* Input sequence - no ABC sort */
-  }
+  const getMaterialGroups = (): MaterialGroup[] => summarizeMaterials(materials)
 
   // Get stock items (simplified version of material groups)
   const getStockItems = (): StockItem[] => {
@@ -940,32 +922,24 @@ export default function Home() {
     return materialGroups.map((group) => ({
       name: group.name,
       totalQuantity: group.totalQuantity,
-      averagePrice: group.averagePrice,
+      unitPrice: group.unitPrice,
       totalAmount: group.totalAmount,
     }))
   }
 
-  // Calculate grand totals for stock report
-  const getStockGrandTotals = () => {
-    const materialGroups = getMaterialGroups()
-    const totalQuantity = materialGroups.reduce((sum, group) => sum + group.totalQuantity, 0)
-    const totalAmount = materialGroups.reduce((sum, group) => sum + group.totalAmount, 0)
-    return { totalQuantity, totalAmount }
-  }
+  const getStockGrandTotals = () => computeTotals(materials)
 
-  // Update unit price for all materials with the same name (from editable summary)
-  const updateUnitPriceForMaterial = (materialName: string, newUnitPrice: number) => {
-    const price = Number.parseFloat(newUnitPrice.toString())
-    if (Number.isNaN(price) || price < 0) return
-    const count = materials.filter((m) => m.name === materialName).length
-    setMaterials((prev) =>
-      prev.map((m) => (m.name === materialName ? { ...m, unitPrice: price } : m))
-    )
-    toast.success(`Updated unit price for all ${count} "${materialName}" item(s)`)
+  const updateGroupPrice = (group: MaterialGroup, price: number) => {
+    setMaterials(previous => previous.map(item =>
+      item.name === group.name && item.unitPrice === group.unitPrice
+        ? { ...item, unitPrice: price } : item
+    ))
+    toast.success(`Updated ${group.items.length} entries for ${group.name}`)
   }
 
   // Export to PDF - Professional layout with dynamic font sizing
   const exportToPDF = () => {
+    if (editingId) return void toast.error("Finish editing before exporting")
     if (materials.length === 0) {
       toast.warning("No data to export")
       return
@@ -1036,7 +1010,7 @@ export default function Home() {
       
       doc.setFont("helvetica", "bold")
       doc.text(customerName, margin + 22, 38)
-      doc.text(formatDate(new Date().toISOString().split("T")[0]), pageWidth / 2 + 22, 38)
+      doc.text(formatDate(riyadhDate()), pageWidth / 2 + 22, 38)
 
       if (reportNumber) {
         doc.setFont("helvetica", "bold")
@@ -1062,7 +1036,7 @@ export default function Home() {
         name: material.name,
         qty: material.quantity.toFixed(2),
         price: material.unitPrice.toFixed(2),
-        total: (material.quantity * material.unitPrice).toFixed(2),
+        total: (lineAmount(material)).toFixed(2),
       }))
 
       // Add grand total row as footer data
@@ -1133,7 +1107,7 @@ export default function Home() {
       }
 
       // Save the PDF
-      doc.save(`${sanitizeFilename(customerName)}_Materials_Report_${new Date().toISOString().split("T")[0]}.pdf`)
+      doc.save(`${sanitizeFilename(customerName)}_Materials_Report_${riyadhDate()}.pdf`)
       toast.success("PDF exported successfully")
     } catch (error) {
       console.error("Error exporting to PDF:", error)
@@ -1143,6 +1117,7 @@ export default function Home() {
 
   // Export stock report to PDF - Professional full-width layout
   const exportStockToPDF = () => {
+    if (editingId) return void toast.error("Finish editing before exporting")
     if (materials.length === 0) {
       toast.warning("No data to export")
       return
@@ -1171,7 +1146,7 @@ export default function Home() {
       doc.text("STOCK REPORT", pageWidth / 2, 14, { align: "center" })
       doc.setFontSize(12)
       doc.setFont("helvetica", "bold")
-      doc.text(`Customer: ${customerName}  |  Date: ${formatDate(new Date().toISOString().split("T")[0])}`, pageWidth / 2, 20, { align: "center" })
+      doc.text(`Customer: ${customerName}  |  Date: ${formatDate(riyadhDate())}`, pageWidth / 2, 20, { align: "center" })
 
       let yPos = 24
 
@@ -1190,12 +1165,12 @@ export default function Home() {
       const summaryFontSize = summaryRowCount > 20 ? 10 : summaryRowCount > 12 ? 11 : 12
       const summaryCellPadding = summaryRowCount > 20 ? 2 : 2.5
 
-      const summaryColumns = ["S.No", "Material Name", "Qty", "Avg Price (SAR)", "Total (SAR)"]
+      const summaryColumns = ["S.No", "Material Name", "Qty", "Unit Price (SAR)", "Total (SAR)"]
       const summaryData = materialGroups.map((group, index) => [
         (index + 1).toString(),
         group.name,
         group.totalQuantity.toFixed(2),
-        group.averagePrice.toFixed(2),
+        group.unitPrice.toFixed(2),
         group.totalAmount.toFixed(2),
       ])
 
@@ -1279,14 +1254,14 @@ export default function Home() {
             formatDate(item.date),
             item.quantity.toFixed(2),
             item.unitPrice.toFixed(2),
-            (item.quantity * item.unitPrice).toFixed(2),
+            (lineAmount(item)).toFixed(2),
           ])
         })
         // Subtotal row
         ledgerBody.push([
           { content: "Subtotal", colSpan: 2, styles: { fontStyle: "bold", halign: "right" } },
           { content: group.totalQuantity.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
-          { content: group.averagePrice.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
+          { content: group.unitPrice.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
           { content: group.totalAmount.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
         ])
       })
@@ -1343,7 +1318,7 @@ export default function Home() {
         )
       }
 
-      doc.save(`Stock_Report_${sanitizeFilename(customerName)}_${new Date().toISOString().split("T")[0]}.pdf`)
+      doc.save(`Stock_Report_${sanitizeFilename(customerName)}_${riyadhDate()}.pdf`)
       toast.success("Stock PDF exported successfully")
     } catch (error) {
       console.error("Error exporting stock to PDF:", error)
@@ -1353,6 +1328,7 @@ export default function Home() {
 
   // Export to Excel
   const exportToExcel = async () => {
+    if (editingId) return void toast.error("Finish editing before exporting")
     if (materials.length === 0) {
       toast.warning("No data to export")
       return
@@ -1369,7 +1345,7 @@ export default function Home() {
       const excelData: (string | number)[][] = [
         ["Company:", getCompanyName(), "", "", ""],
         ["Customer:", customerName, "", "", ""],
-        ["Date:", new Date().toLocaleDateString(), "", "", ""],
+        ["Date:", formatDate(riyadhDate()), "", "", ""],
         ["Report No:", reportNumber || "N/A", "", "", ""],
         ["", "", "", "", ""], // Empty row for spacing
         ["Date", "Material Name", "Quantity", "Unit Price (﷼)", "Total Price (﷼)"],
@@ -1382,7 +1358,7 @@ export default function Home() {
           material.name,
           material.quantity,
           material.unitPrice,
-          material.quantity * material.unitPrice,
+          lineAmount(material),
         ])
       })
 
@@ -1394,6 +1370,9 @@ export default function Home() {
       const ws = xlsx.utils.aoa_to_sheet(excelData)
 
       // Add the materials sheet
+      for (const key of Object.keys(ws)) {
+        if (ws[key]?.t === "n") ws[key].z = "0.00"
+      }
       xlsx.utils.book_append_sheet(wb, ws, "Materials Report")
 
       // Generate Excel file as a binary string
@@ -1413,7 +1392,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
       link.href = url
-      link.download = `${sanitizeFilename(customerName)}_Materials_Report_${new Date().toISOString().split("T")[0]}.xlsx`
+      link.download = `${sanitizeFilename(customerName)}_Materials_Report_${riyadhDate()}.xlsx`
 
       // Append to document, trigger click, and remove
       document.body.appendChild(link)
@@ -1431,6 +1410,7 @@ export default function Home() {
 
   // Export stock items to Excel
   const exportStockToExcel = async () => {
+    if (editingId) return void toast.error("Finish editing before exporting")
     if (materials.length === 0) {
       toast.warning("No data to export")
       return
@@ -1451,7 +1431,7 @@ export default function Home() {
       const headerData = [
         [`STOCK REPORT - ${getCompanyName()}`],
         [`Customer: ${customerName}`],
-        [`Date: ${formatDate(new Date().toISOString().split("T")[0])}`],
+        [`Date: ${formatDate(riyadhDate())}`],
         [`Report No: ${reportNumber || "N/A"}`],
         [""],
       ]
@@ -1467,7 +1447,7 @@ export default function Home() {
       rowIndex += 1
 
       // Add column headers for summary
-      xlsx.utils.sheet_add_aoa(ws, [["Material Name", "Total Quantity", "Average Price (﷼)", "Total Amount (﷼)"]], {
+      xlsx.utils.sheet_add_aoa(ws, [["Material Name", "Total Quantity", "Unit Price (﷼)", "Total Amount (﷼)"]], {
         origin: { r: rowIndex, c: 0 },
       })
       rowIndex += 1
@@ -1476,7 +1456,7 @@ export default function Home() {
       materialGroups.forEach((group) => {
         xlsx.utils.sheet_add_aoa(
           ws,
-          [[group.name, group.totalQuantity, group.averagePrice.toFixed(2), group.totalAmount]],
+          [[group.name, group.totalQuantity, group.unitPrice, group.totalAmount]],
           { origin: { r: rowIndex, c: 0 } },
         )
         rowIndex += 1
@@ -1508,7 +1488,7 @@ export default function Home() {
         group.items.forEach((item) => {
           xlsx.utils.sheet_add_aoa(
             ws,
-            [[formatDate(item.date), item.quantity, item.unitPrice, item.quantity * item.unitPrice]],
+            [[formatDate(item.date), item.quantity, item.unitPrice, lineAmount(item)]],
             { origin: { r: rowIndex, c: 0 } },
           )
           rowIndex += 1
@@ -1517,7 +1497,7 @@ export default function Home() {
         // Add group subtotal row
         xlsx.utils.sheet_add_aoa(
           ws,
-          [["Subtotal", group.totalQuantity, group.averagePrice.toFixed(2), group.totalAmount]],
+          [["Subtotal", group.totalQuantity, group.unitPrice, group.totalAmount]],
           { origin: { r: rowIndex, c: 0 } },
         )
         rowIndex += 2
@@ -1532,6 +1512,9 @@ export default function Home() {
       ]
 
       // Add the stock items sheet
+      for (const key of Object.keys(ws)) {
+        if (ws[key]?.t === "n") ws[key].z = "0.00"
+      }
       xlsx.utils.book_append_sheet(wb, ws, "Stock Report")
 
       // Generate Excel file as a binary string
@@ -1551,7 +1534,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
       link.href = url
-      link.download = `Stock_Report_${sanitizeFilename(customerName)}_${new Date().toISOString().split("T")[0]}.xlsx`
+      link.download = `Stock_Report_${sanitizeFilename(customerName)}_${riyadhDate()}.xlsx`
 
       // Append to document, trigger click, and remove
       document.body.appendChild(link)
@@ -1569,11 +1552,13 @@ export default function Home() {
 
   // Print function
   const handlePrint = () => {
+    if (editingId) return void toast.error("Finish editing before printing")
     window.print()
   }
 
   // Print stock report
   const handlePrintStock = () => {
+    if (editingId) return void toast.error("Finish editing before printing")
     setShowStockReport(true)
     setTimeout(() => {
       window.print()
@@ -1582,6 +1567,16 @@ export default function Home() {
       }, 500)
     }, 500)
   }
+
+  // Run after the selected invoice has rendered so print and PDF use its rows.
+  const queuedAction = useRef<"print" | "pdf" | null>(null)
+  useEffect(() => {
+    const action = queuedAction.current
+    if (!action) return
+    queuedAction.current = null
+    if (action === "pdf") exportToPDF()
+    else handlePrint()
+  })
 
   // Reset the entire form to start over
   const handleReset = () => {
@@ -1594,7 +1589,7 @@ export default function Home() {
       setIsCustomerSet(false)
       setHasViewedReports(false)
       setMaterials([])
-      setCurrentDate(new Date().toISOString().split("T")[0])
+      setCurrentDate(riyadhDate())
       setName("")
       setQuantity("")
       setUnitPrice("")
@@ -1602,6 +1597,9 @@ export default function Home() {
       setShowSuggestions(false)
       setReportNumber(null)
       setSelectedReport(null)
+      setEditingId(null)
+      setShowSavedReports(false)
+      setReportQuery("")
       // Refresh saved reports list
       if (selectedBranch) {
         fetchSavedReportsForBranch(selectedBranch)
@@ -1609,13 +1607,29 @@ export default function Home() {
     }
   }
 
+  const matches: SavedReport[] = filterReports(savedReports, reportQuery)
+  const invoiceSearch = (
+    <div className="invoice-search">
+      <Input type="search" placeholder="Search customer, invoice number or date"
+        aria-label="Search invoices" value={reportQuery} onChange={event => setReportQuery(event.target.value)} />
+      <span role="status">{matches.length ? `${matches.length} of ${savedReports.length}` : "No matching invoices"}</span>
+    </div>
+  )
+
   return (
     <main className="container mx-auto py-8 px-4">
-      {isBranchSet && (
-        <>
-          <h1 className="text-3xl font-bold text-center mb-2 print:hidden">{getCompanyName()}</h1>
-          <h2 className="text-xl text-center mb-8 print:hidden">Material Tracking System</h2>
-        </>
+      <header className="invoice-header print:hidden">
+        <div><span>Cash customer invoices</span><h1>{isBranchSet ? getCompanyName() : "MCTI"}</h1></div>
+        {isCustomerSet && isBranchSet && <div className="invoice-total">
+          <span>{materials.filter(item => item.name.trim()).length} items · {grandTotalQuantity.toFixed(2)} total quantity</span>
+          <strong>SAR {grandTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+        </div>}
+      </header>
+
+      {readOnly && isBranchSet && (
+        <p role="status" className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950 print:hidden">
+          Local copy · Google Sheets is read-only here. You can view, print and export invoices. Draft edits stay on this Mac.
+        </p>
       )}
 
       {/* Password Prompt Modal for Head Office */}
@@ -1721,6 +1735,10 @@ export default function Home() {
                   variant="outline" 
                   size="sm" 
                   onClick={() => {
+                    reportRequest.current++
+                    setReportQuery("")
+                    setCustomerName("")
+                    setReportNumber(null)
                     setIsBranchSet(false)
                     setSelectedBranch(null)
                     setSavedReports([])
@@ -1741,6 +1759,12 @@ export default function Home() {
                 <span className="mt-4 text-slate-500 font-medium">Loading invoices...</span>
                 <p className="text-sm text-slate-400 mt-1">Please wait</p>
               </div>
+            ) : reportsError ? (
+              <div className="p-6 space-y-3" role="alert">
+                <p>{reportsError}</p>
+                <Button variant="outline" onClick={fetchSavedReports}>Retry</Button>
+                {!hasViewedReports && <Button className="ml-2" onClick={handleCreateNewReport}>Create new invoice</Button>}
+              </div>
             ) : savedReports.length === 0 ? (
               <div className="text-center py-16 px-6">
                 <div className="inline-flex p-4 bg-slate-100 rounded-full mb-6">
@@ -1757,11 +1781,7 @@ export default function Home() {
               <>
                 <div className="p-5 bg-slate-50/80 border-b border-slate-200">
                   <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-                    <div className="flex items-center gap-2 text-slate-600">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-200 text-slate-700">
-                        {savedReports.length} invoice{savedReports.length !== 1 ? 's' : ''}
-                      </span>
-                    </div>
+                    {invoiceSearch}
                     <Button onClick={handleCreateNewReport} size="lg" className="font-medium shadow-sm">
                       <PlusCircle className="mr-2 h-5 w-5" />
                       Create New Invoice
@@ -1781,7 +1801,7 @@ export default function Home() {
                       </tr>
                     </thead>
                     <tbody>
-                      {savedReports.map((report, index) => (
+                      {matches.map((report, index) => (
                         <tr 
                           key={report.rowIndex} 
                           className={cn(
@@ -1816,7 +1836,7 @@ export default function Home() {
                               <Button 
                                 size="sm" 
                                 variant="outline"
-                                onClick={() => deleteReport(report.rowIndex, report.reportNumber)}
+                                disabled={readOnly} onClick={() => deleteReport(report.rowIndex, report.reportNumber)}
                                 className="h-8 px-2.5 text-red-600 border-red-200 hover:bg-red-50 hover:border-red-300"
                                 title="Delete invoice"
                               >
@@ -1877,8 +1897,10 @@ export default function Home() {
             <CardContent className="pt-6">
               <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
                 <div>
-                  <h2 className="text-2xl font-bold text-black">Customer: {customerName}</h2>
-                  <p className="text-lg font-medium text-black">Date: {formatDate(new Date().toISOString().split("T")[0])}</p>
+                  <Label htmlFor="invoice-customer">Customer name</Label>
+                  <Input id="invoice-customer" dir="auto" value={customerName} className="my-2 text-lg font-semibold"
+                    onChange={event => setCustomerName(event.target.value)} onBlur={() => setCustomerName(customerName.trim())} />
+                  <p className="text-lg font-medium text-black">Date: {formatDate(riyadhDate())}</p>
                   {reportNumber && (
                     <p className="text-lg font-semibold text-primary">Report No: {reportNumber}</p>
                   )}
@@ -1888,17 +1910,17 @@ export default function Home() {
                     <Button 
                       variant="default" 
                       onClick={updateReport} 
-                      disabled={isSavingToSheets || materials.length === 0}
+                      disabled={readOnly || isSavingToSheets || !customerName.trim() || !!editingId || materials.length === 0}
                     >
-                      {isSavingToSheets ? "Updating..." : "Update Report"}
+                      {isSavingToSheets ? "Updating..." : "Update invoice"}
                     </Button>
                   ) : (
                     <Button 
                       variant="default" 
                       onClick={saveToGoogleSheets} 
-                      disabled={isSavingToSheets || materials.length === 0}
+                      disabled={readOnly || isSavingToSheets || !customerName.trim() || !!editingId || materials.length === 0}
                     >
-                      {isSavingToSheets ? "Saving..." : "Save to Database"}
+                      {isSavingToSheets ? "Saving..." : "Save invoice"}
                     </Button>
                   )}
                   <Button 
@@ -1909,13 +1931,12 @@ export default function Home() {
                   </Button>
                   <Button variant="outline" onClick={() => {
                     handleReset()
-                    setSelectedReport(null)
                   }}>
                     New Report
                   </Button>
                   <Button variant="destructive" onClick={clearSavedData}>
                     <Trash2 className="mr-2 h-4 w-4" />
-                    Clear Local Data
+                    Clear draft
                   </Button>
                 </div>
               </div>
@@ -1948,7 +1969,13 @@ export default function Home() {
                     <div className="h-12 w-12 rounded-full border-2 border-slate-200 border-t-slate-600 animate-spin"></div>
                     <span className="mt-4 text-slate-500 font-medium">Loading invoices...</span>
                   </div>
-                ) : savedReports.length === 0 ? (
+                ) : reportsError ? (
+              <div className="p-6 space-y-3" role="alert">
+                <p>{reportsError}</p>
+                <Button variant="outline" onClick={fetchSavedReports}>Retry</Button>
+                {!hasViewedReports && <Button className="ml-2" onClick={handleCreateNewReport}>Create new invoice</Button>}
+              </div>
+            ) : savedReports.length === 0 ? (
                   <div className="text-center py-16 px-6">
                     <div className="inline-flex p-4 bg-slate-100 rounded-full mb-4">
                       <FileText className="h-10 w-10 text-slate-400" />
@@ -1958,6 +1985,7 @@ export default function Home() {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
+                    <div className="p-4">{invoiceSearch}</div>
                     <table className="w-full">
                       <thead>
                         <tr className="bg-slate-800 text-white">
@@ -1970,12 +1998,12 @@ export default function Home() {
                         </tr>
                       </thead>
                       <tbody>
-                        {savedReports.map((report, index) => (
+                        {matches.map((report, index) => (
                           <tr 
                             key={report.rowIndex} 
                             className={cn(
                               "border-b border-slate-100 transition-all duration-150",
-                              selectedReport?.rowIndex === report.rowIndex
+                              selectedReport?.reportNumber === report.reportNumber
                                 ? "bg-blue-50 border-l-4 border-l-blue-500"
                                 : cn("hover:bg-slate-50", index % 2 === 0 ? "bg-white" : "bg-slate-50/50")
                             )}
@@ -2008,8 +2036,7 @@ export default function Home() {
                                   size="sm" 
                                   variant="outline"
                                   onClick={() => {
-                                    loadReport(report)
-                                    setTimeout(() => exportToPDF(), 500)
+                                    if (loadReport(report)) queuedAction.current = "pdf"
                                   }}
                                   className="h-8 px-2.5 text-emerald-600 border-emerald-200 hover:bg-emerald-50"
                                   title="Download PDF"
@@ -2020,8 +2047,7 @@ export default function Home() {
                                   size="sm" 
                                   variant="outline"
                                   onClick={() => {
-                                    loadReport(report)
-                                    setTimeout(() => handlePrint(), 500)
+                                    if (loadReport(report)) queuedAction.current = "print"
                                   }}
                                   className="h-8 px-2.5 text-violet-600 border-violet-200 hover:bg-violet-50"
                                   title="Print"
@@ -2031,7 +2057,7 @@ export default function Home() {
                                 <Button 
                                   size="sm" 
                                   variant="outline"
-                                  onClick={() => deleteReport(report.rowIndex, report.reportNumber)}
+                                  disabled={readOnly} onClick={() => deleteReport(report.rowIndex, report.reportNumber)}
                                   className="h-8 px-2.5 text-red-600 border-red-200 hover:bg-red-50"
                                   title="Delete"
                                 >
@@ -2113,13 +2139,12 @@ export default function Home() {
                     <Input
                       ref={quantityInputRef}
                       id="quantity"
-                      type="number"
+                      type="text"
                       value={quantity}
-                      onChange={(e) => setQuantity(e.target.value)}
+                      inputMode="decimal"
+                      onChange={(e) => acceptDecimal(e.target.value, setQuantity)}
                       onKeyDown={(e) => handleKeyDown(e, "quantity")}
                       placeholder="Quantity"
-                      min="0.01"
-                      step="0.01"
                       className="text-base"
                       required
                     />
@@ -2130,13 +2155,12 @@ export default function Home() {
                     <Input
                       ref={unitPriceInputRef}
                       id="unitPrice"
-                      type="number"
+                      type="text"
                       value={unitPrice}
-                      onChange={(e) => setUnitPrice(e.target.value)}
+                      inputMode="decimal"
+                      onChange={(e) => acceptDecimal(e.target.value, setUnitPrice)}
                       onKeyDown={(e) => handleKeyDown(e, "unitPrice")}
                       placeholder="Unit price"
-                      min="0.01"
-                      step="0.01"
                       className="text-base"
                       required
                     />
@@ -2173,7 +2197,7 @@ export default function Home() {
               variant={showSummaryTable ? "default" : "outline"}
               onClick={() => setShowSummaryTable(!showSummaryTable)}
               disabled={materials.length === 0}
-              title="একই material এর সব item এর unit price একসাথে পরিবর্তন করুন"
+              title="Review totals by material and unit price"
             >
               <Table2 className="mr-2 h-4 w-4" />
               {showSummaryTable ? "Summary Table (Hide)" : "Summary Table"}
@@ -2189,7 +2213,7 @@ export default function Home() {
                   Editable Summary Table
                 </CardTitle>
                 <p className="text-slate-600 text-sm mt-1">
-                  Unit Price এ পরিবর্তন করলে ঐ material এর সব item এর price আপডেট হবে
+                  Each rate has its own row. Editing a rate changes only those entries. Totals add the rounded line amounts.
                 </p>
               </CardHeader>
               <CardContent className="p-0 bg-white">
@@ -2207,7 +2231,7 @@ export default function Home() {
                     <tbody className="bg-white">
                       {getMaterialGroups().map((group) => (
                         <tr
-                          key={`${group.name}-${group.averagePrice}`}
+                          key={`${group.name}-${group.unitPrice}`}
                           className="border-b border-slate-200 hover:bg-slate-50/50 transition-colors bg-white"
                         >
                           <td className="px-5 py-3 font-medium text-black">{group.name}</td>
@@ -2222,25 +2246,35 @@ export default function Home() {
                               type="number"
                               min="0"
                               step="0.01"
-                              defaultValue={group.averagePrice.toFixed(2)}
-                              key={`${group.name}-${group.averagePrice}`}
-                              className="text-right w-28 ml-auto block tabular-nums font-medium text-slate-800 border-emerald-200 focus:border-emerald-500"
-                              onBlur={(e) => {
-                                const val = e.target.value
-                                const num = Number.parseFloat(val)
-                                if (!Number.isNaN(num) && num >= 0) {
-                                  updateUnitPriceForMaterial(group.name, num)
+                              aria-label={`Unit price for ${group.name} at ${group.unitPrice.toFixed(2)}`}
+                              onInput={event => {
+                                const input = event.currentTarget
+                                if (decimalInput(input.value)) input.dataset.lastValue = input.value
+                                else {
+                                  input.value = input.dataset.lastValue ?? input.defaultValue
+                                  toast.error("Use at most two decimal places.", { id: "decimal-limit" })
                                 }
                               }}
+                              defaultValue={group.unitPrice.toFixed(2)}
+                              key={`${group.name}-${group.unitPrice}`}
+                              className="text-right w-28 ml-auto block tabular-nums font-medium text-slate-800 border-emerald-200 focus:border-emerald-500"
+                              onBlur={(e) => {
+                                const field = e.currentTarget
+                                delete field.dataset.lastValue
+                                const price = field.valueAsNumber
+                                if (price === group.unitPrice || !decimalInput(field.value)) {
+                                  field.value = group.unitPrice.toFixed(2)
+                                  return
+                                }
+                                if (validNumber(price, true) && confirm(`Change ${group.items.length} ${group.name} entries from SAR ${group.unitPrice.toFixed(2)} to SAR ${price.toFixed(2)}?`)) {
+                                  updateGroupPrice(group, price)
+                                } else field.value = field.defaultValue
+                              }}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  const input = e.target as HTMLInputElement
-                                  const val = input.value
-                                  const num = Number.parseFloat(val)
-                                  if (!Number.isNaN(num) && num >= 0) {
-                                    updateUnitPriceForMaterial(group.name, num)
-                                  }
-                                  input.blur()
+                                if (e.key === "Escape") e.currentTarget.value = e.currentTarget.defaultValue
+                                if (e.key === "Enter" || e.key === "Escape") {
+                                  e.preventDefault()
+                                  e.currentTarget.blur()
                                 }
                               }}
                             />
@@ -2306,7 +2340,7 @@ export default function Home() {
               <div className="print:block hidden mb-8 materials-print-header">
                                 <h1 className="text-3xl font-bold text-center text-black">{getCompanyName()}</h1>
                                 <p className="text-center text-lg font-medium text-black">
-                                  Generated on: {formatDate(new Date().toISOString().split("T")[0])}
+                                  Generated on: {formatDate(riyadhDate())}
                                 </p>
                                 <p className="text-center text-xl font-bold mt-2 text-black">Customer: {customerName}</p>
               </div>
@@ -2398,31 +2432,29 @@ export default function Home() {
                                       <td className="px-5 py-3">
                                         <Input
                                           id="edit-quantity"
-                                          type="number"
+                                          type="text"
                                           value={editQuantity}
-                                          onChange={(e) => setEditQuantity(e.target.value)}
+                                          inputMode="decimal"
+                                          onChange={(e) => acceptDecimal(e.target.value, setEditQuantity)}
                                           onKeyDown={(e) => handleEditKeyDown(e, "quantity")}
                                           className="text-sm text-right"
-                                          min="0.01"
-                                          step="0.01"
                                           required
                                         />
                                       </td>
                                       <td className="px-5 py-3">
                                         <Input
                                           id="edit-unitPrice"
-                                          type="number"
+                                          type="text"
                                           value={editUnitPrice}
-                                          onChange={(e) => setEditUnitPrice(e.target.value)}
+                                          inputMode="decimal"
+                                          onChange={(e) => acceptDecimal(e.target.value, setEditUnitPrice)}
                                           onKeyDown={(e) => handleEditKeyDown(e, "unitPrice")}
                                           className="text-sm text-right"
-                                          min="0.01"
-                                          step="0.01"
                                           required
                                         />
                                       </td>
                                       <td className="px-5 py-3 text-right tabular-nums">
-                                        {(Number(editQuantity) * Number(editUnitPrice)).toFixed(2)}
+                                        {lineAmount({quantity: Number(editQuantity) || 0, unitPrice: Number(editUnitPrice) || 0}).toFixed(2)}
                                       </td>
                                       <td className="px-5 py-3 text-right print:hidden">
                                         <div className="flex justify-end gap-1">
@@ -2450,7 +2482,7 @@ export default function Home() {
                                       <td className="px-5 py-3 text-right tabular-nums text-black">{material.quantity.toFixed(2)}</td>
                                       <td className="px-5 py-3 text-right tabular-nums text-black">{material.unitPrice.toFixed(2)}</td>
                                       <td className="px-5 py-3 text-right font-medium tabular-nums text-black">
-                                        {(material.quantity * material.unitPrice).toFixed(2)}
+                                        {(lineAmount(material)).toFixed(2)}
                                       </td>
                                       <td className="px-5 py-3 text-right print:hidden">
                                         <div className="flex justify-end gap-1">
@@ -2546,7 +2578,7 @@ export default function Home() {
                     </div>
                     <div className="stock-report-meta-item">
                       <span className="stock-report-meta-label">Date</span>
-                      <span className="stock-report-meta-value">{formatDate(new Date().toISOString().split("T")[0])}</span>
+                      <span className="stock-report-meta-value">{formatDate(riyadhDate())}</span>
                     </div>
                   </div>
                 </header>
@@ -2566,16 +2598,16 @@ export default function Home() {
                           <tr className="bg-white border-b-2 border-slate-300">
                             <th className="px-6 py-4 text-left font-bold text-base text-black">Material Name</th>
                             <th className="px-6 py-4 text-right font-bold text-base text-black">Total Quantity</th>
-                            <th className="px-6 py-4 text-right font-bold text-base text-black">Average Price (﷼)</th>
+                            <th className="px-6 py-4 text-right font-bold text-base text-black">Unit Price (﷼)</th>
                             <th className="px-6 py-4 text-right font-bold text-base text-black">Total Amount (﷼)</th>
                           </tr>
                         </thead>
                         <tbody className="bg-white">
                           {getMaterialGroups().map((group) => (
-                            <tr key={group.name} className="border-b border-slate-200 bg-white">
+                            <tr key={`${group.name}-${group.unitPrice}`} className="border-b border-slate-200 bg-white">
                               <td className="px-6 py-4 text-base font-medium text-black">{group.name}</td>
                               <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.totalQuantity.toFixed(2)}</td>
-                              <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.averagePrice.toFixed(2)}</td>
+                              <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.unitPrice.toFixed(2)}</td>
                               <td className="px-6 py-4 text-right text-base font-semibold tabular-nums text-black">{group.totalAmount.toFixed(2)}</td>
                             </tr>
                           ))}
@@ -2643,7 +2675,7 @@ export default function Home() {
                       </thead>
                       <tbody>
                         {getMaterialGroups().map((group, groupIndex) => (
-                          <React.Fragment key={group.name}>
+                          <React.Fragment key={`${group.name}-${group.unitPrice}`}>
                             <tr className="group-header-row">
                               <td colSpan={5} className="text-black font-bold">
                                 {groupIndex + 1}. {group.name}
@@ -2655,13 +2687,13 @@ export default function Home() {
                                 <td className="text-black">{formatDate(item.date)}</td>
                                 <td className="text-right text-black tabular-nums">{item.quantity.toFixed(2)}</td>
                                 <td className="text-right text-black tabular-nums">{item.unitPrice.toFixed(2)}</td>
-                                <td className="text-right text-black tabular-nums">{(item.quantity * item.unitPrice).toFixed(2)}</td>
+                                <td className="text-right text-black tabular-nums">{(lineAmount(item)).toFixed(2)}</td>
                               </tr>
                             ))}
                             <tr className="group-total">
                               <td colSpan={2} className="text-right font-bold text-black">Subtotal</td>
                               <td className="text-right font-bold text-black tabular-nums">{group.totalQuantity.toFixed(2)}</td>
-                              <td className="text-right font-bold text-black tabular-nums">{group.averagePrice.toFixed(2)}</td>
+                              <td className="text-right font-bold text-black tabular-nums">{group.unitPrice.toFixed(2)}</td>
                               <td className="text-right font-bold text-black tabular-nums">{group.totalAmount.toFixed(2)}</td>
                             </tr>
                           </React.Fragment>

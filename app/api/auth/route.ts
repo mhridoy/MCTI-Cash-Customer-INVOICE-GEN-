@@ -6,6 +6,7 @@ export async function GET(request: NextRequest) {
   const session = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value)
   return NextResponse.json({
     authenticated: session !== null,
+    readOnly: process.env.NODE_ENV === "development" && Boolean(process.env.MCTI_SNAPSHOT_DIR),
     branch: session?.branch ?? null,
     success: true,
   })

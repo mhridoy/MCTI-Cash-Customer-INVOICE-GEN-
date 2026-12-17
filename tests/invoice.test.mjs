@@ -1,0 +1,47 @@
+import {test} from "node:test"
+import assert from "node:assert/strict"
+import {validRows,computeTotals,uniqueRow,filterReports,summarizeMaterials,decimalInput} from "../lib/invoice.mjs"
+
+const row={date:"2026-12-17",name:"Zinc",quantity:2.5,unitPrice:12.35}
+test("Round each row to halalas before summing",()=>{
+  assert.deepEqual(computeTotals([row,row]),{totalQuantity:5,totalAmount:61.76})
+  assert.equal(computeTotals([{...row,quantity:0.1,unitPrice:0.05}]).totalAmount,0.01)
+})
+test("Reject invalid dates, whitespace, negative, infinite and excess precision inputs",()=>{
+  assert.ok(validRows([row,{...row,unitPrice:0}]))
+  for(const bad of [{quantity:0},{unitPrice:-1},{quantity:Infinity},{quantity:0.123},{name:" "},{date:"2025-02-29"}])assert.equal(validRows([{...row,...bad}]),false)
+})
+test("Reject missing or ambiguous report numbers, resolve moved records",()=>{
+  const rows=[["No"],["000003"],["000002"]]
+  assert.equal(uniqueRow(rows,"000002"),3)
+  assert.equal(uniqueRow(rows,"000001"),null)
+  assert.equal(uniqueRow([...rows,["000002"]],"000002"),null)
+})
+test("Search preserves the actual sheet row and handles Arabic names",()=>{
+  const reports=[{rowIndex:6,reportNumber:"000014",customerName:"Zinc Company",dateCreated:"2026-12-17"},
+    {rowIndex:9,reportNumber:"000019",customerName:"شركة",dateCreated:"2026-12-16"}]
+  assert.deepEqual(filterReports(reports," zinc "),[reports[0]])
+  assert.deepEqual(filterReports(reports,"#000019"),[reports[1]])
+  assert.deepEqual(filterReports(reports,"شركة"),[reports[1]])
+  assert.deepEqual(filterReports(reports,"2026-12-17"),[reports[0]])
+  assert.deepEqual(filterReports(reports,"missing"),[])
+  assert.equal(filterReports(reports,"  "),reports)
+})
+test("Summary keeps zero and paid rates distinct and combines repeated rates",()=>{
+  const groups=summarizeMaterials([
+    {...row,quantity:2,unitPrice:5.50},
+    {...row,quantity:4,unitPrice:0},
+    {...row,quantity:1,unitPrice:5.50}
+  ])
+  assert.deepEqual(groups.map(g=>[g.totalQuantity,g.unitPrice,g.totalAmount]),[[3,5.5,16.5],[4,0,0]])
+})
+test("Line rounding is identical in the invoice and its summary",()=>{
+  const [g]=summarizeMaterials([row,row])
+  assert.equal(g.unitPrice,12.35)
+  assert.equal(g.totalAmount,61.76)
+  assert.equal(g.totalAmount,computeTotals([row,row]).totalAmount)
+})
+test("Reject excess decimal places including pasted values",()=>{
+  for(const n of ["","0","0.","1.2","1.20",".25"])assert.ok(decimalInput(n))
+  for(const n of ["1.999","1.000","4e-1","2.3.4","-1"])assert.equal(decimalInput(n),false)
+})

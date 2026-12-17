@@ -5,9 +5,8 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "sonner"
 
 export const metadata: Metadata = {
-  title: "Tabib Al Arabia, Tasliya Branch, Bill Generator",
+  title: "MCTI | Cash customer invoices",
   description: "Material tracking and bill generation system for Tabib Al Arabia, Tasliya Branch",
-    generator: 'v0.app'
 }
 
 export default function RootLayout({

@@ -987,3 +987,28 @@
 .materials-table td {
   font-size: 0.9375rem;
 }
+
+@media screen {
+  :root { --primary: 166 84% 24%; --ring: 166 76% 36%; }
+  body { background: #f3f6fa; color: #132639; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .invoice-header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding:22px 26px; gap:16px; border-radius:14px; background:#102b3d; color:white; margin-bottom:24px;
+    border-left:5px solid #32c6a5;
+  }
+  .invoice-header span { display:block; color:#ade8dc; font-size:13px; font-weight:500; margin-bottom:5px }
+  .invoice-header h1,.invoice-total strong { font-size:clamp(19px,2vw,26px); line-height:1.25; font-weight:650; letter-spacing:-.025em }
+  .invoice-total { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
+  .invoice-search { display:flex; align-items:center; gap:14px; flex:1; min-width:0 }
+  .invoice-search input { max-width:430px; min-width:0 }
+  .invoice-search span { font-size:13px; color:#42596b; white-space:nowrap }
+  @media (max-width:680px) {
+    .invoice-header,.invoice-search { flex-direction:column; align-items:stretch; gap:8px }
+    .invoice-header { padding:16px }
+    .invoice-total { text-align:left; border-top:1px solid #355262; padding-top:10px }
+  }
+  main .bg-card { border-color:#dbe4e9; box-shadow:0 3px 9px #102b3d06; }
+  main input { background-color:white; }
+  main table { font-variant-numeric:tabular-nums; }
+  main button:focus-visible { outline:3px solid #51c7b3; outline-offset:2px; }
+}
