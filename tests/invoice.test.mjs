@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {validRows,computeTotals,uniqueRow,filterReports,summarizeMaterials,decimalInput} from "../lib/invoice.mjs"
+import {validRows,computeTotals,uniqueRow,newestFirst,filterReports,summarizeMaterials,decimalInput} from "../lib/invoice.mjs"
 
 const row={date:"2026-12-17",name:"Zinc",quantity:2.5,unitPrice:12.35}
 test("Round each row to halalas before summing",()=>{
@@ -44,4 +44,17 @@ test("Line rounding is identical in the invoice and its summary",()=>{
 test("Reject excess decimal places including pasted values",()=>{
   for(const n of ["","0","0.","1.2","1.20",".25"])assert.ok(decimalInput(n))
   for(const n of ["1.999","1.000","4e-1","2.3.4","-1"])assert.equal(decimalInput(n),false)
+})
+test("Newest invoices come first, including same-day saves and search results", () => {
+  const rows = [
+    {rowIndex: 2, reportNumber: "000010", customerName: "Zinc", dateCreated: "2026-12-31"},
+    {rowIndex: 3, reportNumber: "000012", customerName: "Other", dateCreated: "2027-01-01"},
+    {rowIndex: 4, reportNumber: "000008", customerName: "Zinc", dateCreated: "2027-01-01"},
+    {rowIndex: 5, reportNumber: "000011", customerName: "Zinc", dateCreated: "2026-11-30"},
+  ]
+  const sorted = newestFirst(rows)
+  assert.deepEqual(sorted.map(r => r.rowIndex), [4, 3, 2, 5])
+  assert.deepEqual(filterReports(sorted, "zinc").map(r => r.rowIndex), [4, 2, 5])
+  assert.deepEqual(rows.map(r => r.rowIndex), [2, 3, 4, 5])
+  assert.equal(sorted[0], rows[2])
 })

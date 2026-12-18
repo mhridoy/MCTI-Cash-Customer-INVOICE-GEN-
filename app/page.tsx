@@ -1,6 +1,6 @@
 "use client"
 
-import { summarizeMaterials, decimalInput, filterReports, computeTotals, lineAmount, validNumber, today as riyadhDate } from "@/lib/invoice.mjs"
+import { summarizeMaterials, decimalInput, newestFirst, filterReports, computeTotals, lineAmount, validNumber, today as riyadhDate } from "@/lib/invoice.mjs"
 import React, { useState, useRef, useEffect } from "react"
 import { toast } from "sonner"
 import { PlusCircle, FileDown, Printer, X, FileSpreadsheet, Package, Pencil, Check, Trash2, FileText, RefreshCw, Calendar, User, Hash, Table2 } from "lucide-react"
@@ -298,6 +298,7 @@ export default function Home() {
           setReportNumber(data.reportNumber)
         }
         setSelectedReport({reportNumber:data.reportNumber, rowIndex:data.rowIndex})
+        setReportQuery("")
         if (showSavedReports) void fetchSavedReports()
         toast.success(`Saved ${data.rowsAdded} items to Google Sheets (Report #${data.reportNumber || reportNumber})`)
       } else {
@@ -518,7 +519,7 @@ export default function Home() {
       if (response.status === 401) return handleSessionExpired()
       if (!response.ok || !data.success || !Array.isArray(data.reports)) throw Error()
       setReadOnly(Boolean(data.readOnly))
-      setSavedReports(data.reports)
+      setSavedReports(newestFirst(data.reports))
     } catch {
       if (requestId === reportRequest.current) {
         setReportsError("Could not load invoices from Google Sheets. Check the connection and refresh.")
@@ -1794,7 +1795,7 @@ export default function Home() {
                       <tr className="bg-slate-800 text-white">
                         <th className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide"><Hash className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Report No</th>
                         <th className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide"><User className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Customer</th>
-                        <th className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide"><Calendar className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Date</th>
+                        <th scope="col" aria-sort="descending" className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide whitespace-nowrap"><Calendar className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Date <span className="ml-1 text-xs font-normal text-slate-300">Newest first</span></th>
                         <th className="px-5 py-3.5 text-right font-semibold text-sm tracking-wide">Qty</th>
                         <th className="px-5 py-3.5 text-right font-semibold text-sm tracking-wide">Amount (SAR)</th>
                         <th className="px-5 py-3.5 text-center font-semibold text-sm tracking-wide w-36">Actions</th>
@@ -1991,7 +1992,7 @@ export default function Home() {
                         <tr className="bg-slate-800 text-white">
                           <th className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide"><Hash className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Report No</th>
                           <th className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide"><User className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Customer</th>
-                          <th className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide"><Calendar className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Date</th>
+                          <th scope="col" aria-sort="descending" className="px-5 py-3.5 text-left font-semibold text-sm tracking-wide whitespace-nowrap"><Calendar className="h-3.5 w-3.5 inline mr-1 opacity-80" /> Date <span className="ml-1 text-xs font-normal text-slate-300">Newest first</span></th>
                           <th className="px-5 py-3.5 text-right font-semibold text-sm tracking-wide">Qty</th>
                           <th className="px-5 py-3.5 text-right font-semibold text-sm tracking-wide">Amount (SAR)</th>
                           <th className="px-5 py-3.5 text-center font-semibold text-sm tracking-wide">Actions</th>
