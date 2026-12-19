@@ -27,17 +27,19 @@ test("Search preserves the actual sheet row and handles Arabic names",()=>{
   assert.deepEqual(filterReports(reports,"missing"),[])
   assert.equal(filterReports(reports,"  "),reports)
 })
-test("Summary keeps zero and paid rates distinct and combines repeated rates",()=>{
+test("Summary has one row per material with average price, in input order",()=>{
   const groups=summarizeMaterials([
     {...row,quantity:2,unitPrice:5.50},
+    {...row,name:"Copper",quantity:1,unitPrice:3},
     {...row,quantity:4,unitPrice:0},
     {...row,quantity:1,unitPrice:5.50}
   ])
-  assert.deepEqual(groups.map(g=>[g.totalQuantity,g.unitPrice,g.totalAmount]),[[3,5.5,16.5],[4,0,0]])
+  assert.deepEqual(groups.map(g=>[g.name,g.items.length,g.totalQuantity,g.averagePrice,g.totalAmount]),
+    [["Zinc",3,7,2.36,16.5],["Copper",1,1,3,3]])
 })
 test("Line rounding is identical in the invoice and its summary",()=>{
   const [g]=summarizeMaterials([row,row])
-  assert.equal(g.unitPrice,12.35)
+  assert.equal(g.averagePrice,12.35)
   assert.equal(g.totalAmount,61.76)
   assert.equal(g.totalAmount,computeTotals([row,row]).totalAmount)
 })
