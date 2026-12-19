@@ -1,6 +1,6 @@
 "use client"
 
-import { summarizeMaterials, decimalInput, newestFirst, filterReports, computeTotals, lineAmount, validNumber, today as riyadhDate } from "@/lib/invoice.mjs"
+import { summarizeMaterials, materialKey, canonicalName, decimalInput, newestFirst, filterReports, computeTotals, lineAmount, validNumber, today as riyadhDate } from "@/lib/invoice.mjs"
 import React, { useState, useRef, useEffect } from "react"
 import { toast } from "sonner"
 import { PlusCircle, FileDown, Printer, X, FileSpreadsheet, Package, Pencil, Check, Trash2, FileText, RefreshCw, Calendar, User, Hash, Table2 } from "lucide-react"
@@ -44,17 +44,18 @@ interface Material {
 interface StockItem {
   name: string
   totalQuantity: number
-  unitPrice: number
+  averagePrice: number
   totalAmount: number
 }
 
 // Define the MaterialGroup type for grouped stock report
 interface MaterialGroup {
+  key: string
   name: string
   items: Material[]
   totalQuantity: number
   totalAmount: number
-  unitPrice: number
+  averagePrice: number
 }
 
 // Define the SavedData type for localStorage
@@ -585,7 +586,7 @@ export default function Home() {
     const newMaterial: Material = {
       id: newId(),
       date: dateToUse,
-      name: name.trim(),
+      name: canonicalName(materials, name),
       quantity: parsedQuantity,
       unitPrice: parsedUnitPrice,
     }
@@ -641,7 +642,7 @@ export default function Home() {
         return {
           ...material,
           date: editDate,
-          name: editName.trim(),
+          name: canonicalName(materials, editName, editingId),
           quantity: parsedQuantity,
           unitPrice: parsedUnitPrice,
         }
@@ -923,7 +924,7 @@ export default function Home() {
     return materialGroups.map((group) => ({
       name: group.name,
       totalQuantity: group.totalQuantity,
-      unitPrice: group.unitPrice,
+      averagePrice: group.averagePrice,
       totalAmount: group.totalAmount,
     }))
   }
@@ -932,8 +933,7 @@ export default function Home() {
 
   const updateGroupPrice = (group: MaterialGroup, price: number) => {
     setMaterials(previous => previous.map(item =>
-      item.name === group.name && item.unitPrice === group.unitPrice
-        ? { ...item, unitPrice: price } : item
+      materialKey(item.name) === group.key ? { ...item, unitPrice: price } : item
     ))
     toast.success(`Updated ${group.items.length} entries for ${group.name}`)
   }
@@ -1166,12 +1166,12 @@ export default function Home() {
       const summaryFontSize = summaryRowCount > 20 ? 10 : summaryRowCount > 12 ? 11 : 12
       const summaryCellPadding = summaryRowCount > 20 ? 2 : 2.5
 
-      const summaryColumns = ["S.No", "Material Name", "Qty", "Unit Price (SAR)", "Total (SAR)"]
+      const summaryColumns = ["S.No", "Material Name", "Qty", "Avg Price (SAR)", "Total (SAR)"]
       const summaryData = materialGroups.map((group, index) => [
         (index + 1).toString(),
         group.name,
         group.totalQuantity.toFixed(2),
-        group.unitPrice.toFixed(2),
+        group.averagePrice.toFixed(2),
         group.totalAmount.toFixed(2),
       ])
 
@@ -1262,7 +1262,7 @@ export default function Home() {
         ledgerBody.push([
           { content: "Subtotal", colSpan: 2, styles: { fontStyle: "bold", halign: "right" } },
           { content: group.totalQuantity.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
-          { content: group.unitPrice.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
+          { content: group.averagePrice.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
           { content: group.totalAmount.toFixed(2), styles: { fontStyle: "bold", halign: "right" } },
         ])
       })
@@ -1448,7 +1448,7 @@ export default function Home() {
       rowIndex += 1
 
       // Add column headers for summary
-      xlsx.utils.sheet_add_aoa(ws, [["Material Name", "Total Quantity", "Unit Price (﷼)", "Total Amount (﷼)"]], {
+      xlsx.utils.sheet_add_aoa(ws, [["Material Name", "Total Quantity", "Average Price (﷼)", "Total Amount (﷼)"]], {
         origin: { r: rowIndex, c: 0 },
       })
       rowIndex += 1
@@ -1457,7 +1457,7 @@ export default function Home() {
       materialGroups.forEach((group) => {
         xlsx.utils.sheet_add_aoa(
           ws,
-          [[group.name, group.totalQuantity, group.unitPrice, group.totalAmount]],
+          [[group.name, group.totalQuantity, group.averagePrice, group.totalAmount]],
           { origin: { r: rowIndex, c: 0 } },
         )
         rowIndex += 1
@@ -1498,7 +1498,7 @@ export default function Home() {
         // Add group subtotal row
         xlsx.utils.sheet_add_aoa(
           ws,
-          [["Subtotal", group.totalQuantity, group.unitPrice, group.totalAmount]],
+          [["Subtotal", group.totalQuantity, group.averagePrice, group.totalAmount]],
           { origin: { r: rowIndex, c: 0 } },
         )
         rowIndex += 2
@@ -2232,7 +2232,7 @@ export default function Home() {
                     <tbody className="bg-white">
                       {getMaterialGroups().map((group) => (
                         <tr
-                          key={`${group.name}-${group.unitPrice}`}
+                          key={group.key}
                           className="border-b border-slate-200 hover:bg-slate-50/50 transition-colors bg-white"
                         >
                           <td className="px-5 py-3 font-medium text-black">{group.name}</td>
@@ -2247,7 +2247,7 @@ export default function Home() {
                               type="number"
                               min="0"
                               step="0.01"
-                              aria-label={`Unit price for ${group.name} at ${group.unitPrice.toFixed(2)}`}
+                              aria-label={`Unit price for all ${group.name} entries`}
                               onInput={event => {
                                 const input = event.currentTarget
                                 if (decimalInput(input.value)) input.dataset.lastValue = input.value
@@ -2256,18 +2256,18 @@ export default function Home() {
                                   toast.error("Use at most two decimal places.", { id: "decimal-limit" })
                                 }
                               }}
-                              defaultValue={group.unitPrice.toFixed(2)}
-                              key={`${group.name}-${group.unitPrice}`}
+                              defaultValue={group.averagePrice.toFixed(2)}
+                              key={`${group.key}-${group.averagePrice}`}
                               className="text-right w-28 ml-auto block tabular-nums font-medium text-slate-800 border-emerald-200 focus:border-emerald-500"
                               onBlur={(e) => {
                                 const field = e.currentTarget
                                 delete field.dataset.lastValue
                                 const price = field.valueAsNumber
-                                if (price === group.unitPrice || !decimalInput(field.value)) {
-                                  field.value = group.unitPrice.toFixed(2)
+                                if (group.items.every(item => item.unitPrice === price) || !decimalInput(field.value)) {
+                                  field.value = group.averagePrice.toFixed(2)
                                   return
                                 }
-                                if (validNumber(price, true) && confirm(`Change ${group.items.length} ${group.name} entries from SAR ${group.unitPrice.toFixed(2)} to SAR ${price.toFixed(2)}?`)) {
+                                if (validNumber(price, true) && confirm(`Set unit price of all ${group.items.length} ${group.name} entries to SAR ${price.toFixed(2)}?`)) {
                                   updateGroupPrice(group, price)
                                 } else field.value = field.defaultValue
                               }}
@@ -2599,16 +2599,16 @@ export default function Home() {
                           <tr className="bg-white border-b-2 border-slate-300">
                             <th className="px-6 py-4 text-left font-bold text-base text-black">Material Name</th>
                             <th className="px-6 py-4 text-right font-bold text-base text-black">Total Quantity</th>
-                            <th className="px-6 py-4 text-right font-bold text-base text-black">Unit Price (﷼)</th>
+                            <th className="px-6 py-4 text-right font-bold text-base text-black">Average Price (﷼)</th>
                             <th className="px-6 py-4 text-right font-bold text-base text-black">Total Amount (﷼)</th>
                           </tr>
                         </thead>
                         <tbody className="bg-white">
                           {getMaterialGroups().map((group) => (
-                            <tr key={`${group.name}-${group.unitPrice}`} className="border-b border-slate-200 bg-white">
+                            <tr key={group.key} className="border-b border-slate-200 bg-white">
                               <td className="px-6 py-4 text-base font-medium text-black">{group.name}</td>
                               <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.totalQuantity.toFixed(2)}</td>
-                              <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.unitPrice.toFixed(2)}</td>
+                              <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.averagePrice.toFixed(2)}</td>
                               <td className="px-6 py-4 text-right text-base font-semibold tabular-nums text-black">{group.totalAmount.toFixed(2)}</td>
                             </tr>
                           ))}
@@ -2676,7 +2676,7 @@ export default function Home() {
                       </thead>
                       <tbody>
                         {getMaterialGroups().map((group, groupIndex) => (
-                          <React.Fragment key={`${group.name}-${group.unitPrice}`}>
+                          <React.Fragment key={group.key}>
                             <tr className="group-header-row">
                               <td colSpan={5} className="text-black font-bold">
                                 {groupIndex + 1}. {group.name}
@@ -2694,7 +2694,7 @@ export default function Home() {
                             <tr className="group-total">
                               <td colSpan={2} className="text-right font-bold text-black">Subtotal</td>
                               <td className="text-right font-bold text-black tabular-nums">{group.totalQuantity.toFixed(2)}</td>
-                              <td className="text-right font-bold text-black tabular-nums">{group.unitPrice.toFixed(2)}</td>
+                              <td className="text-right font-bold text-black tabular-nums">{group.averagePrice.toFixed(2)}</td>
                               <td className="text-right font-bold text-black tabular-nums">{group.totalAmount.toFixed(2)}</td>
                             </tr>
                           </React.Fragment>
