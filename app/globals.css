@@ -1012,3 +1012,8 @@
   main table { font-variant-numeric:tabular-nums; }
   main button:focus-visible { outline:3px solid #51c7b3; outline-offset:2px; }
 }
+
+/* Toast notifications must not cover the printed report */
+@media print {
+  [data-sonner-toaster] { display: none !important; }
+}

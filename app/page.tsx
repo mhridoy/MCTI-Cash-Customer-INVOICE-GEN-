@@ -1,6 +1,6 @@
 "use client"
 
-import { summarizeMaterials, decimalInput, newestFirst, filterReports, computeTotals, lineAmount, validNumber, today as riyadhDate } from "@/lib/invoice.mjs"
+import { summarizeMaterials, materialKey, canonicalName, decimalInput, newestFirst, filterReports, computeTotals, lineAmount, validNumber, today as riyadhDate } from "@/lib/invoice.mjs"
 import React, { useState, useRef, useEffect } from "react"
 import { toast } from "sonner"
 import { PlusCircle, FileDown, Printer, X, FileSpreadsheet, Package, Pencil, Check, Trash2, FileText, RefreshCw, Calendar, User, Hash, Table2 } from "lucide-react"
@@ -50,6 +50,7 @@ interface StockItem {
 
 // Define the MaterialGroup type for grouped stock report
 interface MaterialGroup {
+  key: string
   name: string
   items: Material[]
   totalQuantity: number
@@ -585,7 +586,7 @@ export default function Home() {
     const newMaterial: Material = {
       id: newId(),
       date: dateToUse,
-      name: name.trim(),
+      name: canonicalName(materials, name),
       quantity: parsedQuantity,
       unitPrice: parsedUnitPrice,
     }
@@ -641,7 +642,7 @@ export default function Home() {
         return {
           ...material,
           date: editDate,
-          name: editName.trim(),
+          name: canonicalName(materials, editName, editingId),
           quantity: parsedQuantity,
           unitPrice: parsedUnitPrice,
         }
@@ -932,7 +933,7 @@ export default function Home() {
 
   const updateGroupPrice = (group: MaterialGroup, price: number) => {
     setMaterials(previous => previous.map(item =>
-      item.name === group.name ? { ...item, unitPrice: price } : item
+      materialKey(item.name) === group.key ? { ...item, unitPrice: price } : item
     ))
     toast.success(`Updated ${group.items.length} entries for ${group.name}`)
   }
@@ -2231,7 +2232,7 @@ export default function Home() {
                     <tbody className="bg-white">
                       {getMaterialGroups().map((group) => (
                         <tr
-                          key={group.name}
+                          key={group.key}
                           className="border-b border-slate-200 hover:bg-slate-50/50 transition-colors bg-white"
                         >
                           <td className="px-5 py-3 font-medium text-black">{group.name}</td>
@@ -2256,7 +2257,7 @@ export default function Home() {
                                 }
                               }}
                               defaultValue={group.averagePrice.toFixed(2)}
-                              key={`${group.name}-${group.averagePrice}`}
+                              key={`${group.key}-${group.averagePrice}`}
                               className="text-right w-28 ml-auto block tabular-nums font-medium text-slate-800 border-emerald-200 focus:border-emerald-500"
                               onBlur={(e) => {
                                 const field = e.currentTarget
@@ -2604,7 +2605,7 @@ export default function Home() {
                         </thead>
                         <tbody className="bg-white">
                           {getMaterialGroups().map((group) => (
-                            <tr key={group.name} className="border-b border-slate-200 bg-white">
+                            <tr key={group.key} className="border-b border-slate-200 bg-white">
                               <td className="px-6 py-4 text-base font-medium text-black">{group.name}</td>
                               <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.totalQuantity.toFixed(2)}</td>
                               <td className="px-6 py-4 text-right text-base tabular-nums text-black">{group.averagePrice.toFixed(2)}</td>
@@ -2675,7 +2676,7 @@ export default function Home() {
                       </thead>
                       <tbody>
                         {getMaterialGroups().map((group, groupIndex) => (
-                          <React.Fragment key={group.name}>
+                          <React.Fragment key={group.key}>
                             <tr className="group-header-row">
                               <td colSpan={5} className="text-black font-bold">
                                 {groupIndex + 1}. {group.name}

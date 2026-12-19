@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {validRows,computeTotals,uniqueRow,newestFirst,filterReports,summarizeMaterials,decimalInput} from "../lib/invoice.mjs"
+import {validRows,computeTotals,uniqueRow,newestFirst,filterReports,summarizeMaterials,decimalInput,canonicalName,materialKey} from "../lib/invoice.mjs"
 
 const row={date:"2026-12-17",name:"Zinc",quantity:2.5,unitPrice:12.35}
 test("Round each row to halalas before summing",()=>{
@@ -59,4 +59,24 @@ test("Newest invoices come first, including same-day saves and search results", 
   assert.deepEqual(filterReports(sorted, "zinc").map(r => r.rowIndex), [4, 2, 5])
   assert.deepEqual(rows.map(r => r.rowIndex), [2, 3, 4, 5])
   assert.equal(sorted[0], rows[2])
+})
+test("Same material never appears twice in the summary, whatever the spelling",()=>{
+  const groups=summarizeMaterials([
+    {...row,name:"Zinc",quantity:1,unitPrice:10},
+    {...row,name:" zinc ",quantity:1,unitPrice:20},
+    {...row,name:"ZINC  Sheet",quantity:2,unitPrice:5},
+    {...row,name:"Zinc Sheet",quantity:2,unitPrice:5},
+    {...row,name:"حديد",quantity:3,unitPrice:1},
+    {...row,name:"حديد ",quantity:1,unitPrice:1},
+  ])
+  assert.deepEqual(groups.map(g=>[g.name,g.items.length,g.totalQuantity,g.averagePrice,g.totalAmount]),
+    [["Zinc",2,2,15,30],["ZINC Sheet",2,4,5,20],["حديد",2,4,1,4]])
+  assert.equal(new Set(groups.map(g=>g.key)).size,groups.length)
+})
+test("New and edited rows reuse the spelling already on the invoice",()=>{
+  const rows=[{id:"a",name:"Zinc"},{id:"b",name:"Copper"}]
+  assert.equal(canonicalName(rows,"  zinc "),"Zinc")
+  assert.equal(canonicalName(rows,"New   Item "),"New Item")
+  assert.equal(canonicalName([{id:"a",name:"Zinc"}],"zinc","a"),"zinc")
+  assert.equal(materialKey(" A  b "),"a b")
 })
